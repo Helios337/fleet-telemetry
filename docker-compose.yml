@@ -1,0 +1,76 @@
+services:
+  redis:
+    image: redis:7-alpine
+    ports: ["6379:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 5
+
+  timescaledb:
+    image: timescale/timescaledb:latest-pg16
+    ports: ["5433:5432"]
+    environment:
+      POSTGRES_DB: fleet
+      POSTGRES_PASSWORD: fleetpass
+      POSTGRES_USER: postgres
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./scripts/init-db.sql:/docker-entrypoint-initdb.d/init.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      retries: 5
+
+  simulator:
+    build: ./simulator
+    depends_on:
+      redis: { condition: service_healthy }
+      timescaledb: { condition: service_healthy }
+    restart: unless-stopped
+    environment:
+      REDIS_HOST: redis
+      DB_HOST: timescaledb
+      DB_PORT: 5432
+      DB_NAME: fleet
+      DB_USER: postgres
+      DB_PASSWORD: fleetpass
+      FLEET_SIZE: "50"
+
+  ingester:
+    build: ./ingester
+    depends_on:
+      redis: { condition: service_healthy }
+      timescaledb: { condition: service_healthy }
+    restart: unless-stopped
+    environment:
+      REDIS_HOST: redis
+      DB_HOST: timescaledb
+      DB_PORT: 5432
+      DB_NAME: fleet
+      DB_USER: postgres
+      DB_PASSWORD: fleetpass
+      BATCH_SIZE: "100"
+      BATCH_TIMEOUT: "5"
+
+  api:
+    build: ./api
+    ports: ["8000:8000"]
+    depends_on:
+      timescaledb: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    environment:
+      REDIS_HOST: redis
+      DB_HOST: timescaledb
+      DB_PORT: 5432
+      DB_NAME: fleet
+      DB_USER: postgres
+      DB_PASSWORD: fleetpass
+
+  dashboard:
+    build: ./dashboard
+    ports: ["3000:3000"]
+    depends_on: [api]
+
+volumes:
+  pgdata:
