@@ -5,23 +5,17 @@ via Redis into TimescaleDB, with anomaly detection and a live dashboard.
 
 ## Architecture
 
-```
-┌─────────────┐    Redis pub/sub    ┌────────────┐    batch insert    ┌──────────────┐
-│  Simulator  │ ──────────────────▶ │  Ingester  │ ──────────────────▶ │  TimescaleDB │
-│  (50 veh.)  │   telemetry:raw     │  (buffers) │                     │  (hypertable)│
-└─────────────┘                     └────────────┘                     └──────┬───────┘
-       │                                                                      │
-       │ alerts:raw                                                           │
-       ▼                                                                      ▼
-┌─────────────┐◀──────────── WS ──────────┐  ┌──────────────────────────────┐
-│  Dashboard  │                            │  │  FastAPI                    │
-│  (Next.js)  │ ───── REST /api/ ────────▶ │  ├─ GET /api/vehicles          │
-│  map+charts │                            │  ├─ GET /api/vehicles/{id}/... │
-└─────────────┘                            │  ├─ GET /api/alerts            │
-                                           │  ├─ GET /api/stats             │
-                                           │  ├─ WS /ws (real-time push)   │
-                                           │  └─ Anomaly Detector (z-score)│
-                                           └──────────────────────────────┘
+```mermaid
+flowchart TD
+    sim["Simulator<br/>50 vehicles, every 2 seconds"] -->|telemetry and alerts| redis["Redis pub/sub"]
+    redis --> ingester["Ingester<br/>collects and writes in batches"]
+    ingester --> db[("TimescaleDB")]
+    redis --> detector["Anomaly detector<br/>rolling z-score, in the API"]
+    detector --> db
+    db --> api["FastAPI<br/>REST and WebSocket"]
+    redis --> api
+    detector --> api
+    api --> dash["Next.js dashboard<br/>map, charts, alerts"]
 ```
 
 ## Quick Start
@@ -51,13 +45,27 @@ Wait ~30s for all services to initialize. Then:
 
 ```
 GET  /api/vehicles                          — list all vehicles with latest telemetry
-GET  /api/vehicles/{id}/telemetry?range=1h  — time-bucketed telemetry
+GET  /api/vehicles/{id}/telemetry?range=1   — telemetry of the last N hours
 GET  /api/vehicles/{id}/alerts              — alerts for a vehicle
 GET  /api/vehicles/{id}                     — latest + alerts for a vehicle
 GET  /api/alerts?limit=50                   — all recent alerts
 GET  /api/stats                             — fleet-wide statistics
 WS   /ws                                    — real-time telemetry + alerts stream
 ```
+
+## Test it
+
+There are no automated tests yet.
+With the services running, these three requests show whether data flows from end to end:
+
+```bash
+curl http://localhost:8000/api/health
+curl http://localhost:8000/api/stats
+curl "http://localhost:8000/api/alerts?limit=5"
+```
+
+`/api/stats` should count 50 vehicles.
+Run it again after a few seconds: the numbers should have moved.
 
 ## Dashboard Features
 
