@@ -22,6 +22,13 @@ CRITICAL_TEMP = 100.0
 WARNING_VOLTAGE = 300.0
 INFO_ENERGY = 2.0
 
+ALERT_TEXT = {
+    "motor_overheat": "Motor overheat on {}: {:.1f}°C",
+    "battery_voltage_drop": "Voltage drop on {}: {:.1f} V",
+    "energy_spike": "Energy spike on {}: {:.2f} kWh",
+    "current_surge": "Current surge on {}: {:.0f} A",
+}
+
 _redis = None
 _broadcast_callback = None
 
@@ -64,7 +71,9 @@ def _rolling_zscore(vehicle_id: str, metric: str, value: float) -> Optional[dict
         return None
 
     z = (value - mean) / std
-    if abs(z) > ZSCORE_THRESHOLD:
+    # Only a change for the worse is an alert. A hot motor that cools down quickly is good news.
+    worse = -z if metric == "voltage_v" else z
+    if worse > ZSCORE_THRESHOLD:
         alert_type = None
         severity = None
         threshold = None
@@ -93,7 +102,7 @@ def _rolling_zscore(vehicle_id: str, metric: str, value: float) -> Optional[dict
                 "severity": severity,
                 "value": round(float(value), 2),
                 "threshold": threshold,
-                "message": f"{alert_type} on {vehicle_id}: {value:.1f} (z={z:.2f})",
+                "message": f"{ALERT_TEXT[alert_type].format(vehicle_id, value)} (z={z:.1f})",
             }
     return None
 

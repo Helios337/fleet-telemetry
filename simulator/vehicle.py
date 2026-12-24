@@ -3,11 +3,10 @@ import json
 import math
 import random
 import time as time_module
-import numpy as np
 
 from config import (
     VehicleConfig, VEHICLE_PROFILES,
-    TEMP_RANGE, SPEED_RANGE, VOLTAGE_RANGE, AMBIENT_TEMP_RANGE,
+    TEMP_RANGE, VOLTAGE_RANGE, AMBIENT_TEMP_RANGE,
     GPS_CENTER_LAT, GPS_CENTER_LNG, GPS_SPREAD,
 )
 
@@ -22,6 +21,17 @@ DRIVE_CYCLE_DURATION = {
 ACCEL_RATE = 15.0   # km/h per second
 DECEL_RATE = 20.0   # km/h per second
 CRUISE_SPEEDS = (40, 120)
+
+# A motor at 100 km/h settles this many degrees above the air around it.
+TEMP_RISE_AT_100_KMH = 45.0
+COOLING_PER_SECOND = 0.05
+
+# A real battery lasts for hours. It runs down and charges this many times faster here,
+# so that both can be seen during a short demo.
+BATTERY_TIME_FACTOR = 10
+CHARGE_BELOW = 10.0  # percent
+CHARGE_UNTIL = 90.0  # percent
+CHARGER_KW = 150.0
 
 
 class Vehicle:
@@ -90,7 +100,12 @@ class Vehicle:
         dt = min(dt, 1.0)
         self.state_timer -= dt
 
-        if self.state_timer <= 0:
+        if self.battery_level <= CHARGE_BELOW and self.drive_state != "charging":
+            self.drive_state = "charging"
+        elif self.drive_state == "charging":
+            if self.battery_level >= CHARGE_UNTIL:
+                self._next_drive_state()
+        elif self.state_timer <= 0:
             self._next_drive_state()
 
         # Speed
@@ -98,21 +113,25 @@ class Vehicle:
             self.speed = min(self.speed + ACCEL_RATE * dt, self.target_speed)
         elif self.drive_state == "decelerate":
             self.speed = max(self.speed - DECEL_RATE * dt, 0)
-        elif self.drive_state == "idle":
+        elif self.drive_state in ("idle", "charging"):
             self.speed = max(self.speed - DECEL_RATE * dt * 2, 0)
         # cruise: maintain speed
 
-        # Battery drain proportional to speed and energy consumption
-        drain_rate = self.config.base_energy_consumption * (self.speed / 60.0) * dt * 0.5
+        # Battery: energy used on the distance driven, or received from the charger
+        hours = dt / 3600.0 * BATTERY_TIME_FACTOR
+        used_kwh = self.config.base_energy_consumption * self.speed * hours
         if self.drive_state == "accelerate":
-            drain_rate *= 2.5  # acceleration spike
+            used_kwh *= 2.5  # acceleration spike
         elif self.drive_state == "decelerate":
-            drain_rate *= 0.3  # regen braking
-        self.battery_level = max(0.0, self.battery_level - drain_rate * 10)
+            used_kwh *= 0.3  # regen braking
+        elif self.drive_state == "charging" and self.speed == 0:
+            used_kwh = -CHARGER_KW * hours
+        self.battery_level -= 100.0 * used_kwh / self.config.battery_capacity_kwh
+        self.battery_level = max(0.0, min(100.0, self.battery_level))
 
         # Motor temp
-        heat_gen = (self.speed / 100.0) * 15.0 * dt
-        heat_cool = max(0, (self.motor_temp - self.ambient_temp) * 0.05 * dt)
+        heat_gen = (self.speed / 100.0) * TEMP_RISE_AT_100_KMH * COOLING_PER_SECOND * dt
+        heat_cool = max(0, (self.motor_temp - self.ambient_temp) * COOLING_PER_SECOND * dt)
         self.motor_temp += heat_gen - heat_cool
         self.motor_temp += random.gauss(0, 0.5) * dt
         self.motor_temp = max(TEMP_RANGE[0], min(TEMP_RANGE[1], self.motor_temp))
@@ -154,22 +173,22 @@ class Vehicle:
             if anomaly_type == "motor_overheat":
                 self.motor_temp = random.uniform(105.0, 118.0)
                 return ("motor_overheat", "critical", self.motor_temp, 100.0,
-                        f"Motor overheat on {self.vehicle_id}: {self.motor_temp:.1f}C")
+                        f"Motor overheat on {self.vehicle_id}: {self.motor_temp:.1f}°C")
             elif anomaly_type == "voltage_drop":
                 self.voltage = random.uniform(240.0, 270.0)
                 return ("battery_voltage_drop", "warning", self.voltage, 300.0,
-                        f"Voltage drop on {self.vehicle_id}: {self.voltage:.1f}V")
+                        f"Voltage drop on {self.vehicle_id}: {self.voltage:.1f} V")
             elif anomaly_type == "energy_spike":
                 self.energy_consumption = random.uniform(2.5, 3.5)
                 return ("energy_spike", "info", self.energy_consumption, 2.0,
-                        f"Energy spike on {self.vehicle_id}: {self.energy_consumption:.2f}kWh")
+                        f"Energy spike on {self.vehicle_id}: {self.energy_consumption:.2f} kWh")
         return None
 
     def _get_telemetry(self) -> dict:
         return {
             "time": time_module.strftime("%Y-%m-%dT%H:%M:%SZ", time_module.gmtime()),
-                "vehicle_id": self.vehicle_id,
-                "model": self.config.model,
+            "vehicle_id": self.vehicle_id,
+            "model": self.config.model,
             "battery_level": round(self.battery_level, 1),
             "motor_temp_c": round(self.motor_temp, 1),
             "speed_kmh": round(self.speed, 1),

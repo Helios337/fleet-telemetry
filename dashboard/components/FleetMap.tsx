@@ -1,15 +1,7 @@
 import { useEffect, useRef } from 'react';
 import L from 'leaflet';
 
-interface Vehicle {
-  vehicle_id: string;
-  battery_level: number;
-  latitude: number;
-  longitude: number;
-  model?: string;
-  motor_temp_c?: number;
-  speed_kmh?: number;
-}
+import type { Vehicle } from '../lib/vehicles';
 
 interface FleetMapProps {
   vehicles: Vehicle[];
@@ -35,6 +27,19 @@ function createIcon(color: string): L.DivIcon {
   });
 }
 
+const tooltip = (v: Vehicle) => `${v.vehicle_id} | ${v.battery_level?.toFixed(1)}%`;
+
+const popup = (v: Vehicle) => `
+  <div style="color:#111;font-size:12px;">
+    <b>${v.vehicle_id}</b><br/>
+    ${v.model || ''}<br/>
+    Battery: ${v.battery_level?.toFixed(1)}%<br/>
+    Speed: ${v.speed_kmh?.toFixed(0)} km/h<br/>
+    Temp: ${v.motor_temp_c?.toFixed(1)}°C<br/>
+    <a href="/vehicle/${v.vehicle_id}">Open this vehicle</a>
+  </div>
+`;
+
 export default function FleetMap({ vehicles }: FleetMapProps) {
   const mapRef = useRef<L.Map | null>(null);
   const markersRef = useRef<Map<string, L.Marker>>(new Map());
@@ -46,11 +51,13 @@ export default function FleetMap({ vehicles }: FleetMapProps) {
       center: [22.2563, 84.8491],
       zoom: 14,
       zoomControl: false,
-      attributionControl: false,
     });
+    map.attributionControl.setPrefix(false);
 
-    L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+    // OpenStreetMap needs no key, but its licence requires the credit on the map.
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 19,
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
     }).addTo(map);
 
     mapRef.current = map;
@@ -58,6 +65,8 @@ export default function FleetMap({ vehicles }: FleetMapProps) {
     return () => {
       map.remove();
       mapRef.current = null;
+      // The markers were removed together with the map.
+      markersRef.current.clear();
     };
   }, []);
 
@@ -87,24 +96,17 @@ export default function FleetMap({ vehicles }: FleetMapProps) {
       if (existing) {
         existing.setLatLng([v.latitude, v.longitude]);
         existing.setIcon(icon);
-        existing.setTooltipContent(`${v.vehicle_id} | ${v.battery_level}%`);
+        existing.setTooltipContent(tooltip(v));
+        existing.setPopupContent(popup(v));
       } else {
         const marker = L.marker([v.latitude, v.longitude], { icon })
           .addTo(map)
-          .bindTooltip(`${v.vehicle_id} | ${v.battery_level}%`, {
+          .bindTooltip(tooltip(v), {
             direction: 'top',
             offset: L.point(0, -10),
             className: 'vehicle-tooltip',
           });
-        marker.bindPopup(`
-          <div style="color:#111;font-size:12px;">
-            <b>${v.vehicle_id}</b><br/>
-            ${v.model || ''}<br/>
-            Battery: ${v.battery_level}%<br/>
-            Speed: ${v.speed_kmh || 0} km/h<br/>
-            Temp: ${v.motor_temp_c || 0}°C
-          </div>
-        `);
+        marker.bindPopup(popup(v));
         markerMap.set(v.vehicle_id, marker);
       }
     });

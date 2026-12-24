@@ -3,6 +3,8 @@
 Real-time EV fleet telemetry pipeline: 50 simulated vehicles stream sensor data
 via Redis into TimescaleDB, with anomaly detection and a live dashboard.
 
+![The dashboard with the live map, the vehicles and the alerts](docs/dashboard.png)
+
 ## Architecture
 
 ```mermaid
@@ -55,7 +57,23 @@ WS   /ws                                    — real-time telemetry + alerts str
 
 ## Test it
 
-There are no automated tests yet.
+```bash
+pip install -r tests/requirements.txt
+python -m pytest tests
+```
+
+The tests cover the anomaly detector, the API, the live stream and the simulated vehicle.
+They need no Docker, Redis or database.
+
+The dashboard has its own tests, which need Node.js 22.18 or newer:
+
+```bash
+cd dashboard
+npm install
+npm test
+npm run typecheck
+```
+
 With the services running, these three requests show whether data flows from end to end:
 
 ```bash
@@ -71,14 +89,16 @@ Run it again after a few seconds: the numbers should have moved.
 
 - **Live map**: vehicle positions colored by battery health (green/yellow/red)
 - **Stats bar**: total vehicles, avg battery, alert count, messages/sec
-- **Vehicle cards**: battery bar, motor temp, speed for each vehicle
+- **Vehicle cards**: battery bar, motor temp, speed for each vehicle, updated twice a second
+- **Search and order**: find a vehicle by number or model, or put the lowest battery or hottest motor first
 - **Alerts sidebar**: color-coded by severity (critical/warning/info)
 - **Vehicle detail**: battery gauge, 4 charts (battery, temp, speed, energy), alerts history
 
 ## Anomaly Detection
 
 Rolling z-score (window=20 readings) on motor temp, voltage, energy consumption, and current.
-Anomaly threshold: z > 3.0.
+Anomaly threshold: z > 3.0, and only for a change for the worse.
+A hot motor that cools down quickly is not an alert.
 
 | Metric | Critical | Warning | Info |
 |--------|----------|---------|------|
@@ -87,7 +107,11 @@ Anomaly threshold: z > 3.0.
 | energy_consumption_kwh | — | — | > 2.0 kWh |
 | current_a | — | > 300A | — |
 
-## Simulated Driving Profiles
+## Simulated Driving
+
+A vehicle speeds up, cruises, slows down and waits, over and over.
+At 10% battery it stops and charges to 90%.
+The battery runs down and charges 10 times faster than a real one, so you can see both in a short demo.
 
 | Model | Battery | Consumption |
 |-------|---------|-------------|
@@ -116,6 +140,11 @@ fleet-telemetry/
 │   ├── pages/, components/, lib/, styles/
 ├── scripts/
 │   └── init-db.sql  # TimescaleDB schema
+├── tests/           # pytest, no services needed
 ├── docker-compose.yml
 └── README.md
 ```
+
+## Licence
+
+[MIT](LICENSE)
