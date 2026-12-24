@@ -163,8 +163,6 @@ class Ingester:
 
             # Stats
             if (now - self.last_stats) >= self.stats_interval:
-                elapsed = now - self.last_stats
-                rate = self.total_received / elapsed
                 print(
                     f"[INGEST] STATS | received={self.total_received} | "
                     f"inserted={self.total_inserted} | "

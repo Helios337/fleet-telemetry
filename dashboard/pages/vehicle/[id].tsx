@@ -144,7 +144,7 @@ export default function VehicleDetail() {
 
       {/* Current Stats */}
       {latest && (
-        <div className="grid grid-cols-5 gap-3 mb-6">
+        <div className="grid grid-cols-2 md:grid-cols-5 gap-3 mb-6">
           <div className="bg-fleet-card border border-fleet-border rounded-lg p-3 flex flex-col items-center">
             <div className="text-xs text-fleet-muted mb-1">Battery</div>
             <BatteryHealthGauge level={latest.battery_level} size={70} />
@@ -173,7 +173,7 @@ export default function VehicleDetail() {
       )}
 
       {/* Charts */}
-      <div className="grid grid-cols-2 gap-4 mb-6">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
         <div className="bg-fleet-card border border-fleet-border rounded-lg p-3">
           <div className="text-xs text-fleet-muted mb-2">Battery Level Over Time</div>
           <div style={{ height: '200px' }}>

@@ -1,4 +1,5 @@
 import os
+from datetime import datetime
 
 import asyncpg
 
@@ -133,7 +134,7 @@ async def insert_alert(alert: dict):
             INSERT INTO alerts (time, vehicle_id, alert_type, severity, value, threshold, message)
             VALUES ($1, $2, $3, $4, $5, $6, $7)
             """,
-            alert["time"], alert["vehicle_id"], alert["alert_type"],
+            datetime.fromisoformat(alert["time"]), alert["vehicle_id"], alert["alert_type"],
             alert["severity"], alert["value"], alert["threshold"], alert["message"],
         )
 

@@ -2,15 +2,15 @@ import asyncio
 import json
 import os
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import List
 
 import redis.asyncio as aioredis
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Query
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect, Query
 from fastapi.middleware.cors import CORSMiddleware
 
 import db
-from schemas import VehicleResponse, TelemetryPoint, AlertResponse, FleetStats, WSMessage
+from schemas import VehicleResponse, TelemetryPoint, AlertResponse, FleetStats
 
 # Global Redis for telemetry relay
 _redis = None
@@ -42,7 +42,7 @@ async def broadcast_ws(message: dict):
                 await ws.send_json(message)
             except Exception:
                 stale.add(ws)
-        _ws_connections -= stale
+        _ws_connections.difference_update(stale)
 
 
 async def redis_telemetry_relay():
@@ -114,7 +114,7 @@ app.add_middleware(
 
 @app.get("/api/health")
 async def health():
-    return {"status": "ok", "timestamp": datetime.utcnow().isoformat()}
+    return {"status": "ok", "timestamp": datetime.now(timezone.utc).isoformat()}
 
 
 @app.get("/api/vehicles", response_model=List[VehicleResponse])
@@ -165,7 +165,7 @@ async def fleet_stats():
 async def vehicle_detail(vehicle_id: str):
     latest = await db.get_latest_telemetry(vehicle_id)
     if not latest:
-        return {"error": "Vehicle not found"}, 404
+        raise HTTPException(status_code=404, detail="Vehicle not found")
 
     alerts = await db.get_vehicle_alerts(vehicle_id, limit=10)
     return {

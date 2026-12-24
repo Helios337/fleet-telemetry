@@ -1,25 +1,13 @@
-import { useEffect, useState } from 'react';
-import { Chart as ChartJS, CategoryScale, LinearScale, PointElement, LineElement, BarElement, Title, Tooltip, Legend, Filler } from 'chart.js';
-
-ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, BarElement, Title, Tooltip, Legend, Filler);
+import { useEffect, useRef, useState } from 'react';
 
 import wsManager from '../lib/websocket';
+import { applyReadings, findVehicles, isOnline, mergeList } from '../lib/vehicles';
+import type { Reading, SortKey, Vehicle } from '../lib/vehicles';
 import dynamic from 'next/dynamic';
 import VehicleCard from '../components/VehicleCard';
 import AlertsPanel from '../components/AlertsPanel';
 
 const FleetMap = dynamic(() => import('../components/FleetMap'), { ssr: false });
-
-interface Vehicle {
-  vehicle_id: string;
-  model: string;
-  battery_level: number;
-  motor_temp_c: number;
-  speed_kmh: number;
-  latitude: number;
-  longitude: number;
-  last_seen: string;
-}
 
 interface Alert {
   id: number;
@@ -43,10 +31,14 @@ export default function Home() {
   const [alerts, setAlerts] = useState<Alert[]>([]);
   const [stats, setStats] = useState<FleetStats | null>(null);
   const [connected, setConnected] = useState(false);
+  const [search, setSearch] = useState('');
+  const [sort, setSort] = useState<SortKey>('id');
+  // Newest reading of each vehicle that is not on the screen yet.
+  const waiting = useRef(new Map<string, Reading>());
 
   useEffect(() => {
     // Fetch initial data via REST
-    fetch('/api/vehicles').then(r => r.json()).then(setVehicles).catch(() => {});
+    fetch('/api/vehicles').then(r => r.json()).then(list => setVehicles(shown => mergeList(shown, list))).catch(() => {});
     fetch('/api/stats').then(r => r.json()).then(setStats).catch(() => {});
     fetch('/api/alerts').then(r => r.json()).then(setAlerts).catch(() => {});
 
@@ -54,9 +46,18 @@ export default function Home() {
     wsManager.connect();
     const unsubTelemetry = wsManager.onTelemetry((data: any) => {
       if (Array.isArray(data?.vehicles)) {
-        setVehicles(data.vehicles);
+        setVehicles(shown => mergeList(shown, data.vehicles));
+      } else if (data?.vehicle_id) {
+        waiting.current.set(data.vehicle_id, data);
       }
     });
+    // Draw all new readings together twice a second. The whole fleet sends about 25 a second.
+    const drawing = setInterval(() => {
+      if (waiting.current.size === 0) return;
+      const readings = [...waiting.current.values()];
+      waiting.current.clear();
+      setVehicles(shown => applyReadings(shown, readings));
+    }, 500);
     const unsubAlert = wsManager.onAlert((alert: Alert) => {
       setAlerts(prev => [alert, ...prev].slice(0, 100));
     });
@@ -71,7 +72,10 @@ export default function Home() {
           fetch('/api/stats'),
           fetch('/api/alerts'),
         ]);
-        if (vehRes.ok) setVehicles(await vehRes.json());
+        if (vehRes.ok) {
+          const list: Vehicle[] = await vehRes.json();
+          setVehicles(shown => mergeList(shown, list));
+        }
         if (statsRes.ok) setStats(await statsRes.json());
         if (alertsRes.ok) setAlerts(await alertsRes.json());
       } catch {}
@@ -79,6 +83,7 @@ export default function Home() {
 
     return () => {
       clearInterval(interval);
+      clearInterval(drawing);
       unsubTelemetry();
       unsubAlert();
       unsubConnect();
@@ -86,11 +91,8 @@ export default function Home() {
     };
   }, []);
 
-  const activeCount = vehicles.filter(v => {
-    if (!v.last_seen) return false;
-    const diff = (Date.now() - new Date(v.last_seen).getTime()) / 1000;
-    return diff < 30;
-  }).length;
+  const activeCount = vehicles.filter(v => isOnline(v)).length;
+  const found = findVehicles(vehicles, search, sort);
 
   return (
     <div className="min-h-screen bg-fleet-bg p-4">
@@ -106,7 +108,7 @@ export default function Home() {
       </div>
 
       {/* Stats Bar */}
-      <div className="grid grid-cols-4 gap-3 mb-4">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-4">
         <div className="bg-fleet-card border border-fleet-border rounded-lg p-3">
           <div className="text-fleet-muted text-xs uppercase">Vehicles</div>
           <div className="text-2xl font-bold">{stats?.total_vehicles || vehicles.length}</div>
@@ -129,22 +131,48 @@ export default function Home() {
       </div>
 
       {/* Main Content */}
-      <div className="flex gap-4">
+      <div className="flex flex-col lg:flex-row gap-4">
         {/* Map + Vehicle Grid */}
-        <div className="flex-1 space-y-4">
+        <div className="flex-1 min-w-0 space-y-4">
           <div className="bg-fleet-card border border-fleet-border rounded-lg overflow-hidden" style={{ height: '400px' }}>
             <FleetMap vehicles={vehicles} />
           </div>
 
-          <div className="grid grid-cols-4 gap-3">
-            {vehicles.slice(0, 20).map(v => (
+          <div className="flex flex-wrap items-center gap-3 text-sm">
+            <input
+              type="search"
+              aria-label="Search vehicles"
+              placeholder="Search number or model"
+              value={search}
+              onChange={event => setSearch(event.target.value)}
+              className="flex-1 min-w-[180px] h-9 px-3 rounded-lg bg-fleet-card border border-fleet-border text-fleet-text placeholder:text-fleet-muted"
+            />
+            <label className="flex items-center gap-2 text-fleet-muted">
+              Order
+              <select
+                value={sort}
+                onChange={event => setSort(event.target.value as SortKey)}
+                className="h-9 px-2 rounded-lg bg-fleet-card border border-fleet-border text-fleet-text"
+              >
+                <option value="id">Vehicle number</option>
+                <option value="battery">Lowest battery first</option>
+                <option value="temperature">Hottest motor first</option>
+              </select>
+            </label>
+            <span className="text-fleet-muted" role="status">
+              {found.length} of {vehicles.length} vehicles
+            </span>
+          </div>
+
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-3">
+            {found.map(v => (
               <VehicleCard key={v.vehicle_id} vehicle={v} />
             ))}
           </div>
         </div>
 
         {/* Alerts Sidebar */}
-        <div className="w-80">
+        <div className="lg:w-80">
           <AlertsPanel alerts={alerts} />
         </div>
       </div>

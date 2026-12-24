@@ -31,3 +31,25 @@ body {
   width: 100%;
   border-radius: 8px;
 }
+
+/* The free OpenStreetMap tiles are light, so turn them dark to match the page. */
+.leaflet-tile-pane {
+  filter: invert(1) hue-rotate(180deg) brightness(0.9) contrast(0.9);
+}
+.leaflet-container .leaflet-control-attribution {
+  background: #0a0a0fcc;
+  color: #94a3b8;
+}
+.leaflet-container .leaflet-control-attribution a {
+  color: #94a3b8;
+}
+
+/* The map keeps its own layers below the rest of the page. */
+.leaflet-container {
+  isolation: isolate;
+}
+
+:focus-visible {
+  outline: 2px solid #3b82f6;
+  outline-offset: 2px;
+}

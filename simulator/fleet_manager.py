@@ -1,7 +1,6 @@
 import asyncio
 import os
 import signal
-import sys
 import time
 
 import asyncpg
@@ -24,9 +23,9 @@ class FleetManager:
         self.redis = None
         self.pg = None
         self.vehicles = []
+        self.vehicle_tasks = []
         self.running = True
         self.start_time = time.time()
-        self.total_messages = 0
 
     async def connect_redis(self):
         self.redis = await aioredis.from_url(
@@ -72,7 +71,8 @@ class FleetManager:
             vid = f"V-{i + 1:04d}"
             profile_idx = i % 3
             vehicle = Vehicle(vid, profile_idx, self.redis)
-            self.vehicles.append(asyncio.create_task(vehicle.run()))
+            self.vehicles.append(vehicle)
+            self.vehicle_tasks.append(asyncio.create_task(vehicle.run()))
 
         print(f"[SIM] Spawned {FLEET_SIZE} vehicles")
 
@@ -80,18 +80,19 @@ class FleetManager:
         while self.running:
             await asyncio.sleep(30)
             elapsed = time.time() - self.start_time
-            msg_per_sec = self.total_messages / elapsed if elapsed > 0 else 0
+            total_messages = sum(vehicle.total_messages for vehicle in self.vehicles)
+            msg_per_sec = total_messages / elapsed if elapsed > 0 else 0
             print(
                 f"[SIM] STATS | elapsed={elapsed:.0f}s | "
                 f"vehicles={FLEET_SIZE} | "
-                f"total_msgs={self.total_messages} | "
+                f"total_msgs={total_messages} | "
                 f"msg/s={msg_per_sec:.1f}"
             )
 
     async def shutdown(self):
         self.running = False
         print("\n[SIM] Shutting down...")
-        for task in self.vehicles:
+        for task in self.vehicle_tasks:
             task.cancel()
         if self.redis:
             await self.redis.close()
@@ -112,7 +113,7 @@ class FleetManager:
 
         # Wait for all vehicle tasks
         try:
-            await asyncio.gather(*self.vehicles)
+            await asyncio.gather(*self.vehicle_tasks)
         except asyncio.CancelledError:
             pass
         finally:

@@ -1,13 +1,7 @@
-import { useRouter } from 'next/router';
+import Link from 'next/link';
 
-interface Vehicle {
-  vehicle_id: string;
-  model?: string;
-  battery_level: number;
-  motor_temp_c: number;
-  speed_kmh: number;
-  last_seen?: string;
-}
+import { isOnline } from '../lib/vehicles';
+import type { Vehicle } from '../lib/vehicles';
 
 function getBatteryColor(level: number): string {
   if (level > 60) return '#22c55e';
@@ -22,20 +16,21 @@ function getTempColor(temp: number): string {
 }
 
 export default function VehicleCard({ vehicle }: { vehicle: Vehicle }) {
-  const router = useRouter();
-  const isOnline = vehicle.last_seen
-    ? (Date.now() - new Date(vehicle.last_seen).getTime()) / 1000 < 30
-    : true;
+  const online = isOnline(vehicle);
 
   return (
-    <div
-      className="bg-fleet-card border border-fleet-border rounded-lg p-3 cursor-pointer hover:border-fleet-blue/50 transition-colors"
-      onClick={() => router.push(`/vehicle/${vehicle.vehicle_id}`)}
+    <Link
+      href={`/vehicle/${vehicle.vehicle_id}`}
+      className="block bg-fleet-card border border-fleet-border rounded-lg p-3 hover:border-fleet-blue/50 transition-colors"
     >
       <div className="flex items-center justify-between mb-2">
         <span className="text-sm font-mono text-fleet-text">{vehicle.vehicle_id}</span>
-        <span className={`text-xs ${isOnline ? 'text-green-500' : 'text-red-500'}`}>
-          {isOnline ? '●' : '○'}
+        <span
+          className={`text-xs ${online ? 'text-green-500' : 'text-red-500'}`}
+          role="img"
+          aria-label={online ? 'Online' : 'Offline'}
+        >
+          {online ? '●' : '○'}
         </span>
       </div>
       {vehicle.model && (
@@ -61,18 +56,18 @@ export default function VehicleCard({ vehicle }: { vehicle: Vehicle }) {
         </div>
       </div>
 
-      <div className="grid grid-cols-2 gap-1 text-xs">
+      <div className="flex justify-between gap-1 text-xs whitespace-nowrap">
         <div>
           <span className="text-fleet-muted">Temp: </span>
           <span style={{ color: getTempColor(vehicle.motor_temp_c) }}>
-            {vehicle.motor_temp_c?.toFixed(1)}°C
+            {vehicle.motor_temp_c?.toFixed(0)}°C
           </span>
         </div>
-        <div className="text-right">
+        <div>
           <span className="text-fleet-muted">Speed: </span>
           <span className="text-fleet-text">{vehicle.speed_kmh?.toFixed(0)} km/h</span>
         </div>
       </div>
-    </div>
+    </Link>
   );
 }
